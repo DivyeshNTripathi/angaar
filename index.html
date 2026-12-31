@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<!-- ANGAAR. Developed by Divyesh Nath Tripathi ~ निर्माता दिव्येश -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ANGAAR</title>
+<meta name="author" content="Divyesh Nath Tripathi">
+<meta name="description" content="They own his debt. They do not own his fists. A hand-inked rooftop chase and street fight in a drowned Banaras, 1986. Plays in your browser.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ANGAAR">
+<meta property="og:description" content="They own his debt. They do not own his fists. Plays in your browser.">
+
+<link rel="icon" href="icon.png">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #ead9b5; }
+canvas { display: block; outline: none; }
+#cover { position: fixed; inset: 0; background: #d99a2b url(poster.webp) center / cover no-repeat; color: #171315; transition: opacity .35s; }
+#slip { position: absolute; left: 4.2vw; bottom: 17vh; width: min(34vw, 34rem); min-width: 17rem; box-sizing: border-box; padding: 1.1rem 1.3rem 1.2rem; background: #efe4c8;
+	border: 4px solid #171315; box-shadow: 7px 8px 0 #171315; transform: rotate(-.6deg); }
+h1 { position: absolute; left: -999rem; }
+#rule { border: 3px solid #171315; height: 16px; background: #fbf3dd; }
+#bar { height: 100%; width: 0; background: #e22c1a; }
+#note { font: 700 1.05rem/1.4 Georgia, 'Times New Roman', serif; margin-bottom: .7rem; }
+</style>
+
+</head>
+<body>
+<canvas id="canvas" tabindex="-1"></canvas>
+<div id="cover">
+	<h1>ANGAAR</h1>
+	<div id="slip">
+		<div id="note">Setting the type</div>
+		<div id="rule"><div id="bar"></div></div>
+	</div>
+</div>
+<script src="index.js"></script>
+<script>
+const CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":1245224496,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const $ = (id) => document.getElementById(id);
+
+// The renderer allows for lamps of kinds this game has none of, and a browser spends seconds
+// building the ink for each. Saying so up front makes the first visit far quicker.
+const P = WebGL2RenderingContext.prototype, give = P.shaderSource;
+P.shaderSource = function (shader, text) {
+	if (text.includes('DISABLE_LIGHT_OMNI')) {
+		const at = text.indexOf('\n', text.indexOf('#version')) + 1;
+		text = text.slice(0, at) + ['OMNI', 'SPOT', 'AREA'].map((k) => '#ifndef DISABLE_LIGHT_' + k + '\n#define DISABLE_LIGHT_' + k + '\n#endif\n').join('') + text.slice(at);
+	}
+	return give.call(this, shader, text);
+};
+const stop = (text) => { $('note').textContent = text; $('rule').style.display = 'none'; };
+
+// The game comes in numbered pieces, packed small, and is unpacked as it arrives.
+async function pack(list, step) {
+	const out = new Uint8Array(list.size);
+	let part = 0, had = 0, reader = null;
+	const all = new ReadableStream({
+		async pull(ctl) {
+			for (;;) {
+				if (!reader) {
+					if (part === list.parts.length) { ctl.close(); return; }
+					const r = await fetch(list.parts[part++]);
+					if (!r.ok) throw new Error('The download was refused (' + r.status + ').');
+					reader = r.body.getReader();
+				}
+				const { done, value } = await reader.read();
+				if (done) { reader = null; continue; }
+				had += value.length;
+				step(had / list.packed);
+				ctl.enqueue(value);
+				return;
+			}
+		},
+	});
+	const from = all.pipeThrough(new DecompressionStream('gzip')).getReader();
+	let at = 0;
+	for (;;) {
+		const { done, value } = await from.read();
+		if (done) break;
+		out.set(value, at);
+		at += value.length;
+	}
+	if (at !== list.size) throw new Error('The download was cut short.');
+	return out.buffer;
+}
+
+(async function () {
+	const missing = Engine.getMissingFeatures({ threads: false });
+	if (missing.length) return stop('This browser cannot run the game: ' + missing.join(', '));
+	try {
+		const list = await (await fetch('parts.json', { cache: 'no-cache' })).json();
+		const mb = Math.round(list.packed / 1e6);
+		const engine = new Engine(Object.assign(CONFIG, { fileSizes: {} }));
+		const [data] = await Promise.all([
+			pack(list, (f) => { $('bar').style.width = f * 100 + '%'; $('note').textContent = 'Printing the poster:  ' + Math.round(f * mb) + ' of ' + mb + ' MB'; }),
+			engine.init(CONFIG.executable),
+		]);
+		$('note').textContent = 'Inking the plates.  The first visit takes a little longer';
+		engine.preloadFile(data, 'game.pck');
+		const args = ['--main-pack', 'game.pck'];
+		const ask = new URLSearchParams(location.search);  // for the maker: ?test=perf, ?test=fight&part=good
+		const test = ask.get('test'), some = ask.get('part');
+		if (test && /^\w+$/.test(test)) args.push('--', '--test=' + test);
+		if (test && some && /^\w+$/.test(some)) args.push('--part=' + some);
+		if (test && ask.get('level') === '2') args.push('--level=2');
+		window.__t0 = performance.now();
+		window.raiseCurtain = () => { const c = $('cover'); if (c) { c.style.opacity = 0; c.style.pointerEvents = 'none'; } };
+		window.lowerCurtain = (why) => { const c = $('cover'); $('note').textContent = why; $('bar').style.width = '100%'; c.style.opacity = 1; c.style.pointerEvents = 'auto'; };  // the game calls this once everything has been drawn
+		await engine.start({ args });
+		window.__t1 = performance.now();
+	} catch (e) {
+		console.error(e);
+		stop('The game could not start.  ' + (e.message || e));
+	}
+})();
+</script>
+</body>
+</html>
+
